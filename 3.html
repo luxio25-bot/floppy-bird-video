@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Bird Clone - Final</title>
+    <style>
+        /* CSS */
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #70c5ce;
+            overflow: hidden;
+            font-family: 'Arial Black', sans-serif;
+            user-select: none;
+        }
+
+        #game-container {
+            width: 400px; 
+            height: 600px;
+            position: relative;
+            border: 5px solid #000;
+            overflow: hidden;
+            background-color: #70c5ce;
+            cursor: pointer;
+        }
+
+        #bird {
+            width: 40px;
+            height: 30px;
+            position: absolute;
+            background-color: #ffcc00;
+            border-radius: 50%;
+            border: 3px solid #000;
+            transition: transform 0.05s linear;
+            z-index: 5;
+        }
+
+        .pipe {
+            width: 50px;
+            position: absolute;
+            background-color: #74bf2e; 
+            border: 2px solid #000;
+            box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.5);
+        }
+
+        #ground {
+            width: 100%;
+            height: 100px;
+            position: absolute;
+            bottom: 0;
+            background-color: #ded895; 
+            border-top: 5px solid #000;
+            z-index: 10;
+        }
+        
+        #score-display, #high-score-display {
+            position: absolute;
+            top: 20px;
+            font-size: 30px;
+            color: white;
+            text-shadow: 2px 2px 0 #000;
+            z-index: 10;
+        }
+
+        #score-display {
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 40px;
+        }
+
+        #high-score-display {
+            left: 10px;
+            font-size: 20px;
+        }
+
+        #message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 15px 30px;
+            background-color: rgba(0, 0, 0, 0.8);
+            color: white;
+            font-size: 24px;
+            text-align: center;
+            border-radius: 10px;
+            border: 3px solid #fff;
+            z-index: 20;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="score-display">0</div>
+        <div id="high-score-display">Meilleur: 0</div>
+        <div id="bird"></div>
+        <div id="ground"></div>
+        <div id="message">Cliquez ou appuyez sur Espace pour commencer!</div>
+    </div>
+
+    <script>
+        // DOM Elements
+        const container = document.getElementById('game-container');
+        const bird = document.getElementById('bird');
+        const ground = document.getElementById('ground');
+        const scoreDisplay = document.getElementById('score-display');
+        const highScoreDisplay = document.getElementById('high-score-display');
+        const message = document.getElementById('message');
+
+        // --- Game Variables (Ajustées pour une meilleure jouabilité) ---
+        let birdY = 200;
+        let birdVelocity = 0;
+        const GRAVITY = 1.2;   // Gravité légèrement réduite
+        const JUMP_FORCE = -17; // Saut moins violent
+        const PIPE_SPEED = 3;
+        const PIPE_WIDTH = 50;
+        const PIPE_GAP = 180;  // Espace entre les tuyaux augmenté
+        const CONTAINER_HEIGHT = 600;
+        const CONTAINER_WIDTH = 400;
+        let score = 0;
+        let highScore = localStorage.getItem('flappyHighScore') || 0; 
+        let isGameOver = true;
+        let gameInterval;
+        let pipeTimer;
+        let pipes = [];
+
+        // --- Core Game Logic ---
+
+        function startGame() {
+            if (!isGameOver) return;
+
+            // Réinitialisation de l'état
+            isGameOver = false;
+            score = 0;
+            scoreDisplay.textContent = score;
+            birdY = 200;
+            birdVelocity = 0;
+            bird.style.top = `${birdY}px`;
+            message.style.display = 'none';
+
+            highScoreDisplay.textContent = `Meilleur: ${highScore}`;
+
+            // Suppression des anciens tuyaux
+            pipes.forEach(p => container.removeChild(p.element));
+            pipes = [];
+
+            // Démarrer la boucle de jeu
+            gameInterval = setInterval(gameLoop, 20); 
+            pipeTimer = setInterval(createPipe, 2000); 
+            
+            // Écoute des événements de saut
+            document.addEventListener('keydown', handleJump);
+            container.addEventListener('mousedown', handleJump);
+            container.addEventListener('touchstart', handleJump);
+
+            // Retirer l'écouteur de démarrage initial pour éviter les sauts doubles
+            document.removeEventListener('keydown', initialStartHandler);
+            container.removeEventListener('mousedown', initialStartHandler);
+            container.removeEventListener('touchstart', initialStartHandler);
+        }
+
+        function gameLoop() {
+            // 1. Gravité et Mouvement
+            birdVelocity += GRAVITY;
+            birdY += birdVelocity;
+            bird.style.top = `${birdY}px`;
+
+            // Rotation (Effet visuel)
+            const rotation = Math.min(90, birdVelocity * 3);
+            bird.style.transform = `rotate(${rotation}deg)`;
+
+            // 2. Mouvement des tuyaux et collision
+            for (let i = pipes.length - 1; i >= 0; i--) {
+                const pipe = pipes[i];
+                let pipeX = pipe.x - PIPE_SPEED;
+                pipe.x = pipeX;
+                pipe.element.style.left = `${pipeX}px`;
+
+                // Obtenir les coordonnées des éléments pour la collision
+                const birdRect = bird.getBoundingClientRect();
+                const pipeTopRect = pipe.topElement.getBoundingClientRect();
+                const pipeBottomRect = pipe.bottomElement.getBoundingClientRect();
+
+                if (checkCollision(birdRect, pipeTopRect) || checkCollision(birdRect, pipeBottomRect)) {
+                    return gameOver();
+                }
+
+                // Score
+                if (pipeX + PIPE_WIDTH < bird.offsetLeft && !pipe.passed) {
+                    score++;
+                    scoreDisplay.textContent = score;
+                    pipe.passed = true;
+                }
+
+                // Supprimer les tuyaux hors écran
+                if (pipeX < -PIPE_WIDTH) {
+                    container.removeChild(pipe.element);
+                    pipes.splice(i, 1);
+                }
+            }
+
+            // 3. Collision avec le sol ou le plafond
+            if (birdY > CONTAINER_HEIGHT - ground.offsetHeight - bird.offsetHeight || birdY < 0) {
+                return gameOver();
+            }
+        }
+
+        function checkCollision(rect1, rect2) {
+            return (
+                rect1.left < rect2.right &&
+                rect1.right > rect2.left &&
+                rect1.top < rect2.bottom &&
+                rect1.bottom > rect2.top
+            );
+        }
+
+        function handleJump(event) {
+            if (event.type === 'keydown' && event.code !== 'Space') return;
+            // Si le jeu est en cours, on saute
+            if (!isGameOver) {
+                birdVelocity = JUMP_FORCE;
+            }
+            event.preventDefault(); 
+        }
+
+        function createPipe() {
+            const minHeight = 100;
+            const maxHeight = CONTAINER_HEIGHT - ground.offsetHeight - PIPE_GAP - 100;
+            const gapTop = Math.floor(Math.random() * (maxHeight - minHeight + 1)) + minHeight;
+
+            const pipeContainer = document.createElement('div');
+            pipeContainer.style.position = 'absolute';
+            pipeContainer.style.left = `${CONTAINER_WIDTH}px`;
+            pipeContainer.style.width = `${PIPE_WIDTH}px`;
+            pipeContainer.style.height = `${CONTAINER_HEIGHT - ground.offsetHeight}px`;
+            pipeContainer.style.bottom = `${ground.offsetHeight}px`;
+            pipeContainer.className = 'pipe-container';
+
+            // Tuyau du haut
+            const pipeTop = document.createElement('div');
+            pipeTop.className = 'pipe';
+            pipeTop.style.height = `${gapTop}px`;
+            pipeTop.style.top = '0';
+
+            // Tuyau du bas
+            const pipeBottom = document.createElement('div');
+            pipeBottom.className = 'pipe';
+            pipeBottom.style.height = `${CONTAINER_HEIGHT - ground.offsetHeight - gapTop - PIPE_GAP}px`;
+            pipeBottom.style.bottom = '0';
+
+            pipeContainer.appendChild(pipeTop);
+            pipeContainer.appendChild(pipeBottom);
+            container.appendChild(pipeContainer);
+
+            // Stocker les données des tuyaux
+            pipes.push({
+                element: pipeContainer,
+                topElement: pipeTop,
+                bottomElement: pipeBottom,
+                x: CONTAINER_WIDTH,
+                passed: false
+            });
+        }
+
+        function gameOver() {
+            isGameOver = true;
+            clearInterval(gameInterval);
+            clearInterval(pipeTimer);
+            
+            // Mise à jour du High Score
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('flappyHighScore', highScore);
+            }
+
+            message.textContent = `GAME OVER! Score: ${score}. Meilleur: ${highScore}. Appuyez sur Espace ou cliquez pour rejouer.`;
+            message.style.display = 'block';
+
+            // Enlève les écouteurs de saut et ajoute l'écouteur de redémarrage
+            document.removeEventListener('keydown', handleJump);
+            container.removeEventListener('mousedown', handleJump);
+            container.removeEventListener('touchstart', handleJump);
+
+            document.addEventListener('keydown', restartHandler);
+            container.addEventListener('mousedown', restartHandler);
+            container.addEventListener('touchstart', restartHandler);
+        }
+
+        function restartHandler(event) {
+            if (event.type === 'keydown' && event.code !== 'Space') return;
+            
+            // On retire cet écouteur et on démarre le jeu
+            document.removeEventListener('keydown', restartHandler);
+            container.removeEventListener('mousedown', restartHandler);
+            container.removeEventListener('touchstart', restartHandler);
+            
+            startGame();
+        }
+
+
+        // --- Initialisation du Démarrage (La Correction) ---
+
+        const initialStartHandler = (event) => {
+            // S'assurer que c'est bien Espace, un clic ou un touch
+            if (event.type === 'keydown' && event.code !== 'Space') return;
+            
+            // Démarre le jeu au premier événement
+            if (isGameOver) {
+                startGame();
+            }
+        };
+
+        // Ajout des écouteurs initiaux
+        document.addEventListener('keydown', initialStartHandler);
+        container.addEventListener('mousedown', initialStartHandler);
+        container.addEventListener('touchstart', initialStartHandler);
+        
+        // Afficher le message initial et le meilleur score au chargement
+        highScoreDisplay.textContent = `Meilleur: ${highScore}`;
+        message.style.display = 'block';
+
+    </script>
+</body>
+</html>
